@@ -6,7 +6,9 @@
 
 namespace MediaWiki\Extension\RedirectByPageId\Tests\Integration;
 
+use MediaWiki\Context\RequestContext;
 use MediaWiki\Extension\RedirectByPageId\SpecialRedirectByPageId;
+use MediaWiki\Title\Title;
 use SpecialPageTestBase;
 use Wikimedia\TestingAccessWrapper;
 
@@ -120,5 +122,94 @@ class SpecialRedirectByPageIdTest extends SpecialPageTestBase {
 		$this->assertNull( $response->getHeader( 'Location' ), 'Must not redirect.' );
 		// Pages render in qqx here, so messages appear as their keys.
 		$this->assertStringContainsString( 'redirectbypageid-notfound', $html );
+	}
+
+	/**
+	 * Refuse 'read' on one title to everyone outside the sysop group, through
+	 * the hook Lockdown enforces its namespace restrictions with.
+	 */
+	private function restrictReading( Title $restricted ): void {
+		$userGroupManager = $this->getServiceContainer()->getUserGroupManager();
+		$this->setTemporaryHook(
+			'getUserPermissionsErrors',
+			static function ( $title, $user, $action, &$result ) use ( $restricted, $userGroupManager ) {
+				if ( $action === 'read'
+					&& $title->equals( $restricted )
+					&& !in_array( 'sysop', $userGroupManager->getUserEffectiveGroups( $user ), true )
+				) {
+					$result = [ 'badaccess-group0' ];
+					return false;
+				}
+				return true;
+			}
+		);
+	}
+
+	/**
+	 * Run the special page as an anonymous visitor.
+	 *
+	 * @param string $subpage
+	 * @return array [ HTML body, HTTP status set on the output, Location header ]
+	 */
+	private function executeAnonymously( string $subpage ): array {
+		$context = new RequestContext();
+		$context->setTitle( $this->newSpecialPage()->getPageTitle( $subpage ) );
+		$context->setAuthority( $this->getServiceContainer()->getUserFactory()->newAnonymous() );
+		$context->setLanguage( 'qqx' );
+		$special = $this->newSpecialPage();
+		$special->setContext( $context );
+
+		$special->execute( $subpage );
+
+		$out = $context->getOutput();
+		return [
+			$out->getHTML(),
+			TestingAccessWrapper::newFromObject( $out )->mStatusCode,
+			$out->getRedirect(),
+		];
+	}
+
+	public function testGetRedirectReturnsFalseForPageTheVisitorCannotRead(): void {
+		$page = $this->getExistingTestPage( 'RedirectByPageId restricted' );
+		$this->restrictReading( $page->getTitle() );
+
+		$special = $this->newSpecialPage();
+		$context = new RequestContext();
+		$context->setAuthority( $this->getServiceContainer()->getUserFactory()->newAnonymous() );
+		$special->setContext( $context );
+
+		$this->assertFalse( $special->getRedirect( (string)$page->getId() ) );
+	}
+
+	public function testUnreadablePageAnswersExactlyAsAnUnknownId(): void {
+		$page = $this->getExistingTestPage( 'RedirectByPageId restricted' );
+		$this->restrictReading( $page->getTitle() );
+
+		[ $restrictedHtml, $restrictedStatus, $restrictedRedirect ] =
+			$this->executeAnonymously( (string)$page->getId() );
+		[ $unknownHtml, $unknownStatus, $unknownRedirect ] =
+			$this->executeAnonymously( '999999999' );
+
+		$this->assertSame( '', $restrictedRedirect, 'Must not redirect.' );
+		$this->assertSame( $unknownRedirect, $restrictedRedirect );
+		$this->assertSame( 404, $restrictedStatus );
+		$this->assertSame( $unknownStatus, $restrictedStatus );
+		$this->assertSame( $unknownHtml, $restrictedHtml );
+		$this->assertStringNotContainsString( 'RedirectByPageId restricted', $restrictedHtml );
+		$this->assertStringNotContainsString( 'RedirectByPageId_restricted', $restrictedHtml );
+	}
+
+	public function testRestrictedPageStillRedirectsAVisitorWhoMayReadIt(): void {
+		$page = $this->getExistingTestPage( 'RedirectByPageId restricted' );
+		$this->restrictReading( $page->getTitle() );
+
+		[ , $response ] = $this->executeSpecialPage(
+			(string)$page->getId(), null, null, $this->getTestSysop()->getAuthority()
+		);
+
+		$this->assertSame(
+			$page->getTitle()->getFullUrlForRedirect(),
+			$response->getHeader( 'Location' )
+		);
 	}
 }
