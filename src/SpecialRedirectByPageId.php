@@ -67,6 +67,13 @@ class SpecialRedirectByPageId extends RedirectSpecialPage {
 	 * the parent redirect to the canonical article URL via
 	 * Title::getFullUrlForRedirect(), instead of to an index.php URL.
 	 *
+	 * A page the visitor may not read resolves to false, the same answer as an
+	 * ID that does not exist. The redirect's Location header carries the
+	 * title, so walking through IDs would otherwise list the titles of pages
+	 * in read-restricted namespaces (e.g. a Lockdown-restricted one). Core
+	 * withholds the title the same way for index.php?curid= (T34276), and the
+	 * check is the one core makes there.
+	 *
 	 * @param string|null $subpage
 	 * @return Title|false
 	 */
@@ -79,10 +86,13 @@ class SpecialRedirectByPageId extends RedirectSpecialPage {
 			return false;
 		}
 		$title = $this->titleFactory->newFromID( $id );
-		if ( $title && $title->exists() ) {
-			return $title;
+		if ( !$title || !$title->exists() ) {
+			return false;
 		}
-		return false;
+		if ( !$this->getAuthority()->authorizeRead( 'read', $title ) ) {
+			return false;
+		}
+		return $title;
 	}
 
 	/**

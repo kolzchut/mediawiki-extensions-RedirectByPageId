@@ -63,6 +63,12 @@ Any value other than `301` or `302` falls back to `302`.
   `action` (so e.g. `?action=history` works).
 - **Missing / deleted pages.** A page ID that resolves to no existing page
   returns a **404** error page (not the base class's `LogicException`).
+- **Pages the visitor may not read.** A page the visitor lacks `read`
+  permission for (for example one in a namespace restricted with
+  Extension:Lockdown) gets the same 404 as a missing page. Redirecting would
+  put its title in the `Location` header, so walking through IDs would list
+  the titles of restricted pages. Core withholds the title for `?curid=` the
+  same way (T34276).
 - **Non-numeric or zero IDs** are treated as not-found.
 
 ## Installation
