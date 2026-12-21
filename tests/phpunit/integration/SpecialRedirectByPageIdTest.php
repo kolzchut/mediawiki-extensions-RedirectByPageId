@@ -58,7 +58,24 @@ class SpecialRedirectByPageIdTest extends SpecialPageTestBase {
 		$this->assertFalse( $this->newSpecialPage()->getRedirect( '999999999' ) );
 	}
 
-	public function testRedirectsToCanonicalUrlWithTemporaryStatusByDefault(): void {
+	/**
+	 * The shipped default, read from extension.json itself. The sites override
+	 * it (both set 301), so asserting the default through the live config
+	 * would test the site's settings, not the extension.
+	 */
+	public function testShippedDefaultStatusIsTemporary(): void {
+		$manifest = json_decode(
+			file_get_contents( dirname( __DIR__, 3 ) . '/extension.json' ),
+			true
+		);
+
+		$this->assertSame( 302, $manifest['config']['RedirectByPageIdStatusCode']['value'] );
+	}
+
+	public function testRedirectsToCanonicalUrlWithTemporaryStatusWhenConfigured(): void {
+		// Set what is asserted: a site's own setting (main and teen both use
+		// 301) must not decide whether this test passes.
+		$this->overrideConfigValue( 'RedirectByPageIdStatusCode', 302 );
 		$page = $this->getExistingTestPage( 'RedirectByPageId target' );
 
 		[ , $response ] = $this->executeSpecialPage( (string)$page->getId() );
@@ -75,8 +92,9 @@ class SpecialRedirectByPageIdTest extends SpecialPageTestBase {
 			'Must not redirect to an index.php?curid= URL (the core behaviour we replace).'
 		);
 		// 302 is emitted implicitly: OutputPage only sets an explicit status
-		// header for 301/303, so the default temporary redirect leaves the
-		// response status unset (null). A regression to 301 would surface here.
+		// header for 301/303, so a temporary redirect leaves the response
+		// status unset (null). A 302 setting that came out as 301 would
+		// surface here.
 		$this->assertNull( $response->getStatusCode() );
 	}
 
